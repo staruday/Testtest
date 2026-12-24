@@ -6,7 +6,7 @@ import calendar
 import datetime as dt
 import os
 
-from reportlab.lib.colors import HexColor
+from reportlab.lib.colors import Color, HexColor
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
@@ -91,8 +91,25 @@ def width(s, font, size, space=0):
     return pdfmetrics.stringWidth(s, font, size) + space * max(0, len(s) - 1)
 
 
+def _lum(c):
+    f = lambda v: v / 12.92 if v <= .03928 else ((v + .055) / 1.055) ** 2.4
+    return .2126 * f(c.red) + .7152 * f(c.green) + .0722 * f(c.blue)
+
+
+def readable(col):
+    """Blend a colour towards the ink colour until text passes 4.5:1 on the box background."""
+    bg = _lum(T.faint)
+    for k in range(21):
+        t = k / 20
+        m = Color(*(a + (b - a) * t for a, b in zip(col.rgb(), T.ink.rgb())))
+        hi, lo = max(_lum(m), bg), min(_lum(m), bg)
+        if (hi + .05) / (lo + .05) >= 4.5:
+            return m
+    return T.ink
+
+
 def label(c, x, y, s, color=None, size=8.5):
-    txt(c, x, y, s.upper(), size=size, font=T.BODYB, color=color if color is not None else T.soft, space=1.3)
+    txt(c, x, y, s.upper(), size=size, font=T.BODYB, color=readable(color if color is not None else T.soft), space=1.3)
 
 
 def fit_text(c, x, y, s, maxw, size, font, color=None, anchor="l"):
@@ -615,159 +632,265 @@ def render_kind(c, kind, x, y, w, h, p, month=None, year=None):
 
 # ---------------------------------------------------------------- daily & weekly (niche-configurable)
 
-def L_daily(c, x, y, w, h, D, col):
-    """D: niche daily config dict."""
-    gap = 18
-    lw = w * 0.56
-    rw = w - lw - gap
-    top = y + h
-    oh = max(70, min(92, 0.13 * h))
-    card(c, x, top - oh, lw, oh)
-    label(c, x + 16, top - 24, D["one"], color=col)
-    txt(c, x + 16, top - 40, D["one_hint"], size=10, font=T.BODYI, color=T.soft)
+def _d_one(c, x, y, w, h, D, col, strip=False):
+    card(c, x, y, w, h)
+    if strip:
+        header_strip(c, x, y, w, h, col)
+    label(c, x + 16, y + h - 26, D["one"], color=col)
+    txt(c, x + 16, y + h - 42, D["one_hint"], size=10, font=T.BODYI, color=T.soft)
     c.setStrokeColor(T.line)
-    c.line(x + 16, top - oh + 22, x + lw - 16, top - oh + 22)
-    yy = top - oh - 12
-    bh = max(95, min(150, 0.22 * h))
-    nrows = 4 if bh >= 140 else 3
-    rg = (bh - 40) / nrows
-    hw = (lw - 12) / 2
-    for k, lab in enumerate(D["pair"]):
-        bx = x + k * (hw + 12)
-        card(c, bx, yy - bh, hw, bh)
-        label(c, bx + 14, yy - 22, lab)
-        check_lines(c, bx + 14, yy - 28, hw - 28, nrows, gap=rg)
-    yy -= bh + 12
-    th = 80
-    card(c, x, yy - th, lw, th)
-    widgets = D["trackers"]
-    cw = lw / len(widgets)
+    c.line(x + 16, y + 20, x + w - 16, y + 20)
+
+
+def _d_checks(c, x, y, w, h, lab):
+    card(c, x, y, w, h)
+    label(c, x + 14, y + h - 22, lab)
+    n = max(2, min(8, int((h - 36) / 26)))
+    check_lines(c, x + 14, y + h - 28, w - 28, n, gap=(h - 40) / n)
+
+
+def _d_trackers(c, x, y, w, h, widgets):
+    card(c, x, y, w, h)
+    yy = y + h
+    cw = w / len(widgets)
     for i, wdg in enumerate(widgets):
         wx = x + i * cw + 14
+        lw = cw - 28
         if wdg == "energy":
             label(c, wx, yy - 22, "Energy")
-            circles(c, wx + 6, yy - 46, 5, r=6, gap=16)
+            circles(c, wx + 6, yy - 46, 5, r=6, gap=min(16, lw / 5))
         elif wdg == "water":
             label(c, wx, yy - 22, "Water")
-            circles(c, wx + 6, yy - 46, 8, r=4.5, gap=12.5, color=T.accents[0])
+            circles(c, wx + 6, yy - 46, 8, r=4.5, gap=min(12.5, lw / 8), color=T.accents[0])
         elif wdg == "mood":
             label(c, wx, yy - 22, "Mood")
             for j in range(3):
                 face(c, wx + 10 + j * 28, yy - 46, 9.5, j - 1)
-        elif wdg == "sleep":
-            label(c, wx, yy - 22, "Sleep (hrs)")
+        elif wdg in ("sleep", "steps", "spent", "gratitude", "read", "sales"):
+            label(c, wx, yy - 22, {"sleep": "Sleep (hrs)", "steps": "Steps", "spent": "Spent today",
+                                   "gratitude": "Grateful for", "read": "Pages read",
+                                   "sales": "Sales today"}[wdg])
             c.setStrokeColor(T.line_dk)
-            c.line(wx, yy - 52, wx + cw - 34, yy - 52)
-        elif wdg == "steps":
-            label(c, wx, yy - 22, "Steps")
-            c.setStrokeColor(T.line_dk)
-            c.line(wx, yy - 52, wx + cw - 34, yy - 52)
-        elif wdg == "spent":
-            label(c, wx, yy - 22, "Spent today")
-            c.setStrokeColor(T.line_dk)
-            c.line(wx, yy - 52, wx + cw - 34, yy - 52)
+            c.line(wx, yy - 52, wx + lw - 6, yy - 52)
         elif wdg == "nospend":
             label(c, wx, yy - 22, "No-spend day?")
             checkbox(c, wx, yy - 54, s=13)
             txt(c, wx + 20, yy - 51, "yes!", size=9.5, color=T.soft)
         elif wdg == "meds":
-            label(c, wx, yy - 22, "Meds / vitamins")
+            label(c, wx, yy - 22, "Meds")
             checkbox(c, wx, yy - 54, s=13)
             checkbox(c, wx + 22, yy - 54, s=13)
         elif wdg == "workout":
             label(c, wx, yy - 22, "Moved my body")
             checkbox(c, wx, yy - 54, s=13)
             txt(c, wx + 20, yy - 51, "____ min", size=9.5, color=T.soft)
-        elif wdg == "gratitude":
-            label(c, wx, yy - 22, "Grateful for")
-            c.setStrokeColor(T.line_dk)
-            c.line(wx, yy - 52, wx + cw - 34, yy - 52)
         elif wdg == "pray":
-            label(c, wx, yy - 22, "Prayer / devotion")
+            label(c, wx, yy - 22, "Devotion")
             checkbox(c, wx, yy - 54, s=13)
-        elif wdg == "read":
-            label(c, wx, yy - 22, "Pages read")
-            c.setStrokeColor(T.line_dk)
-            c.line(wx, yy - 52, wx + cw - 34, yy - 52)
         elif wdg == "study":
             label(c, wx, yy - 22, "Study time")
-            circles(c, wx + 6, yy - 46, 6, r=5, gap=14, color=T.accents[1])
+            circles(c, wx + 6, yy - 46, 6, r=5, gap=min(14, lw / 6), color=T.accents[1])
             txt(c, wx, yy - 68, "1 circle = 30 min", size=7.5, color=T.soft)
-        elif wdg == "sales":
-            label(c, wx, yy - 22, "Sales today")
-            c.setStrokeColor(T.line_dk)
-            c.line(wx, yy - 52, wx + cw - 34, yy - 52)
         elif wdg == "posted":
             label(c, wx, yy - 22, "Posted today")
             checkbox(c, wx, yy - 54, s=13)
-            txt(c, wx + 20, yy - 51, "platform: ____", size=9, color=T.soft)
-    yy -= th + 12
-    win_h = 52
-    bd_h = yy - y - win_h - 12
-    big = D["big"]
+            txt(c, wx + 20, yy - 51, "where: ____", size=9, color=T.soft)
+
+
+def _d_big(c, x, y, w, h, big):
     if big[1] == "table":
-        L_table(c, x, y + win_h + 12, lw, bd_h, big[2], row_h=22, title=big[0])
+        L_table(c, x, y, w, h, big[2], row_h=22, title=big[0])
+        return
+    card(c, x, y, w, h)
+    label(c, x + 14, y + h - 22, big[0])
+    if big[1] == "dots":
+        dots(c, x + 8, y + 6, w - 16, h - 34)
     else:
-        card(c, x, y + win_h + 12, lw, bd_h)
-        label(c, x + 14, y + win_h + 12 + bd_h - 22, big[0])
-        if big[1] == "dots":
-            dots(c, x + 8, y + win_h + 18, lw - 16, bd_h - 40)
-        else:
-            hlines(c, x + 14, y + win_h + 16, lw - 28, bd_h - 34, gap=22)
-    card(c, x, y, lw, win_h, fill=T.faint, stroke=T.faint)
-    label(c, x + 14, y + win_h - 22, D["win"], color=col)
-    c.setStrokeColor(T.line_dk)
-    c.line(x + 14, y + 16, x + lw - 14, y + 16)
-    # right column schedule
-    rx = x + lw + gap
-    card(c, rx, y, rw, h)
-    label(c, rx + 14, top - 22, D.get("right", "Time blocks"), color=col)
+        hlines(c, x + 14, y + 4, w - 28, h - 34, gap=22)
+
+
+def _d_win(c, x, y, w, h, D, col):
+    card(c, x, y, w, h, fill=T.faint, stroke=T.faint)
+    label(c, x + 14, y + h - 22, D["win"], color=col)
+    if h > 90:
+        hlines(c, x + 14, y + 6, w - 28, h - 34, gap=24, color=T.line_dk)
+    else:
+        c.setStrokeColor(T.line_dk)
+        c.line(x + 14, y + 16, x + w - 14, y + 16)
+
+
+def _d_sched(c, x, y, w, h, D, col):
+    card(c, x, y, w, h)
+    top = y + h
+    label(c, x + 14, top - 22, D.get("right", "Time blocks"), color=col)
     hours = list(range(D.get("start", 7), D.get("end", 22) + 1))
     slot = (h - 44) / len(hours)
     for i, hr in enumerate(hours):
         sy = top - 34 - i * slot
         c.setStrokeColor(T.line)
         c.setLineWidth(0.6)
-        c.line(rx + 46, sy - slot, rx + rw - 12, sy - slot)
+        c.line(x + 46, sy - slot, x + w - 12, sy - slot)
         c.setDash(1, 3)
-        c.line(rx + 46, sy - slot / 2, rx + rw - 12, sy - slot / 2)
+        c.line(x + 46, sy - slot / 2, x + w - 12, sy - slot / 2)
         c.setDash()
         h12 = hr if hr <= 12 else hr - 12
-        txt(c, rx + 38, sy - 14, f"{h12}{'am' if hr < 12 else 'pm'}", size=9, color=T.soft, anchor="r")
+        txt(c, x + 38, sy - 14, f"{h12}{'am' if hr < 12 else 'pm'}", size=9, color=T.soft, anchor="r")
+
+
+def L_daily(c, x, y, w, h, D, col):
+    """Three layout families (A classic, B schedule-left, C top-bar + 3 columns)."""
+    lay = getattr(T, "S", {}).get("daily", "A")
+    g = 14
+    oh = max(70, min(92, 0.13 * h))
+    bh = max(95, min(150, 0.22 * h))
+    th, win_h = 80, 52
+    if lay == "A":
+        lw = w * 0.56
+        top = y + h
+        _d_one(c, x, top - oh, lw, oh, D, col)
+        yy = top - oh - g
+        hw = (lw - g) / 2
+        _d_checks(c, x, yy - bh, hw, bh, D["pair"][0])
+        _d_checks(c, x + hw + g, yy - bh, hw, bh, D["pair"][1])
+        yy -= bh + g
+        _d_trackers(c, x, yy - th, lw, th, D["trackers"])
+        yy -= th + g
+        _d_big(c, x, y + win_h + g, lw, yy - y - win_h - g, D["big"])
+        _d_win(c, x, y, lw, win_h, D, col)
+        _d_sched(c, x + lw + 18, y, w - lw - 18, h, D, col)
+    elif lay == "B":
+        sw = w * 0.34
+        _d_sched(c, x, y, sw, h, D, col)
+        rx, rw = x + sw + g, w - sw - g
+        top = y + h
+        _d_one(c, rx, top - oh, rw, oh, D, col, strip=True)
+        yy = top - oh - g
+        _d_trackers(c, rx, yy - th, rw, th, D["trackers"])
+        yy -= th + g
+        hw = (rw - g) / 2
+        _d_checks(c, rx, yy - bh, hw, bh, D["pair"][0])
+        _d_checks(c, rx + hw + g, yy - bh, hw, bh, D["pair"][1])
+        yy -= bh + g
+        bw = rw * 0.62
+        _d_big(c, rx, y, bw, yy - y, D["big"])
+        _d_win(c, rx + bw + g, y, rw - bw - g, yy - y, D, col)
+    else:  # C
+        top = y + h
+        ow = w * 0.5
+        _d_one(c, x, top - oh, ow, oh, D, col, strip=True)
+        _d_trackers(c, x + ow + g, top - oh, w - ow - g, oh, D["trackers"])
+        ch = h - oh - g
+        c1 = w * 0.29
+        c3 = w * 0.33
+        c2 = w - c1 - c3 - 2 * g
+        hh = (ch - g) / 2
+        _d_checks(c, x, y + hh + g, c1, hh, D["pair"][0])
+        _d_checks(c, x, y, c1, hh, D["pair"][1])
+        x2 = x + c1 + g
+        _d_big(c, x2, y + win_h + g, c2, ch - win_h - g, D["big"])
+        _d_win(c, x2, y, c2, win_h, D, col)
+        _d_sched(c, x2 + c2 + g, y, c3, ch, D, col)
+
+
+def _w_daybox(c, bx, by, bw, bh, i, W, col, days, year, compact=False):
+    card(c, bx, by, bw, bh)
+    txt(c, bx + 12, by + bh - 22, tcase(DAYS[i][:3] if compact else DAYS[i]), size=13, font=T.HEAD)
+    if days:
+        dd = days[i]
+        txt(c, bx + bw - 12, by + bh - 21, f"{MON3[dd.month - 1]} {dd.day}" if not compact else str(dd.day),
+            size=10, font=T.BODYB, color=readable(col), anchor="r")
+        if dd.year == year:
+            link(c, f"d{dd.isoformat()}", bx, by + bh - 30, bw, 30)
+    c.setStrokeColor(T.line)
+    c.line(bx + 12, by + bh - 30, bx + bw - 12, by + bh - 30)
+    if not compact:
+        label(c, bx + 12, by + bh - 46, W["day"], color=col, size=7.5)
+        c.line(bx + 16 + width(W["day"].upper(), T.BODYB, 7.5, 1.3), by + bh - 50, bx + bw - 12, by + bh - 50)
+        n = max(1, int((bh - 90) / 22))
+        check_lines(c, bx + 12, by + bh - 54, bw - 24, n, gap=22)
+        label(c, bx + 12, by + 12, W.get("foot", "energy"), size=7)
+        circles(c, bx + bw - 60, by + 15, 5, r=4, gap=11)
+    else:
+        c.setFillColor(col)
+        c.setFillAlpha(.18)
+        c.rect(bx + 1, by + bh - 70, bw - 2, 34, stroke=0, fill=1)
+        c.setFillAlpha(1)
+        label(c, bx + 10, by + bh - 48, W["day"], color=T.ink, size=7)
+        n = max(1, int((bh - 100) / 22))
+        check_lines(c, bx + 10, by + bh - 74, bw - 20, n, gap=22)
+
+
+def _w_focus(c, bx, by, bw, bh, W, col, side=False):
+    card(c, bx, by, bw, bh, fill=T.faint, stroke=T.faint)
+    a, b = W["box"]
+    if side:  # two boxes side by side
+        hw = bw / 2
+        label(c, bx + 14, by + bh - 22, a, color=col)
+        hlines(c, bx + 14, by + 6, hw - 28, bh - 30, gap=22, color=T.line_dk)
+        label(c, bx + hw + 14, by + bh - 22, b, color=col)
+        hlines(c, bx + hw + 14, by + 6, hw - 28, bh - 30, gap=22, color=T.line_dk)
+    else:
+        label(c, bx + 12, by + bh - 22, a, color=col)
+        hlines(c, bx + 12, by + bh / 2 + 10, bw - 24, bh / 2 - 40, gap=22, color=T.line_dk)
+        label(c, bx + 12, by + bh / 2 - 6, b, color=col)
+        hlines(c, bx + 12, by + 6, bw - 24, bh / 2 - 22, gap=22, color=T.line_dk)
 
 
 def L_weekly(c, x, y, w, h, W, col, days=None, year=None):
+    lay = getattr(T, "S", {}).get("weekly", "grid")
     g = 12
-    bw = (w - 3 * g) / 4
-    bh = (h - g) / 2
-    for i in range(8):
-        cx, ry = i % 4, i // 4
-        bx = x + cx * (bw + g)
-        by = y + h - (ry + 1) * bh - ry * g
-        if i < 7:
-            card(c, bx, by, bw, bh)
-            txt(c, bx + 12, by + bh - 22, tcase(DAYS[i]), size=13, font=T.HEAD)
+    if lay == "grid":
+        bw = (w - 3 * g) / 4
+        bh = (h - g) / 2
+        for i in range(8):
+            cx, ry = i % 4, i // 4
+            bx = x + cx * (bw + g)
+            by = y + h - (ry + 1) * bh - ry * g
+            if i < 7:
+                _w_daybox(c, bx, by, bw, bh, i, W, col, days, year)
+            else:
+                _w_focus(c, bx, by, bw, bh, W, col)
+    elif lay == "rows":
+        lw = w * 0.72
+        rh = (h - 6 * 8) / 7
+        for i in range(7):
+            ry = y + h - (i + 1) * rh - i * 8
+            card(c, x, ry, lw, rh)
+            c.saveState()
+            p = c.beginPath()
+            p.roundRect(x, ry, lw, rh, T.radius) if T.radius else p.rect(x, ry, lw, rh)
+            c.clipPath(p, stroke=0, fill=0)
+            c.setFillColor(col)
+            c.setFillAlpha(.22 if i < 5 else .12)
+            c.rect(x, ry, 104, rh, stroke=0, fill=1)
+            c.restoreState()
+            txt(c, x + 14, ry + rh - 26, tcase(DAYS[i][:3]), size=16, font=T.HEAD)
             if days:
                 dd = days[i]
-                txt(c, bx + bw - 12, by + bh - 21, f"{MON3[dd.month - 1]} {dd.day}", size=10, font=T.BODYB,
-                    color=col, anchor="r")
+                txt(c, x + 14, ry + 12, f"{MON3[dd.month - 1]} {dd.day}", size=9.5, font=T.BODYB, color=T.soft)
                 if dd.year == year:
-                    link(c, f"d{dd.isoformat()}", bx, by + bh - 30, bw, 30)
-            c.setStrokeColor(T.line)
-            c.line(bx + 12, by + bh - 30, bx + bw - 12, by + bh - 30)
-            label(c, bx + 12, by + bh - 46, W["day"], color=col, size=7.5)
-            c.line(bx + 16 + width(W["day"].upper(), T.BODYB, 7.5, 1.3), by + bh - 50, bx + bw - 12, by + bh - 50)
-            n = max(1, int((bh - 90) / 22))
-            check_lines(c, bx + 12, by + bh - 54, bw - 24, n, gap=22)
-            label(c, bx + 12, by + 12, W.get("foot", "energy"), size=7)
-            circles(c, bx + bw - 60, by + 15, 5, r=4, gap=11)
-        else:
-            card(c, bx, by, bw, bh, fill=T.faint, stroke=T.faint)
-            a, b = W["box"]
-            label(c, bx + 12, by + bh - 22, a, color=col)
-            hlines(c, bx + 12, by + bh / 2 + 10, bw - 24, bh / 2 - 40, gap=22, color=T.line_dk)
-            label(c, bx + 12, by + bh / 2 - 6, b, color=col)
-            hlines(c, bx + 12, by + 6, bw - 24, bh / 2 - 22, gap=22, color=T.line_dk)
+                    link(c, f"d{dd.isoformat()}", x, ry, 104, rh)
+            # two columns of checkboxes
+            cw2 = (lw - 104 - 42) / 2
+            nrow = max(1, int((rh - 10) / 22))
+            for k in range(2):
+                check_lines(c, x + 118 + k * (cw2 + 14), ry + rh - 4, cw2, nrow, gap=(rh - 8) / nrow)
+        rx = x + lw + g + 4
+        rw = w - lw - g - 4
+        fh = (h - g) * 0.55
+        card(c, rx, y + h - fh, rw, fh)
+        label(c, rx + 14, y + h - 24, W["box"][0], color=col)
+        check_lines(c, rx + 14, y + h - 30, rw - 28, int((fh - 40) / 24), gap=24)
+        card(c, rx, y, rw, h - fh - g, fill=T.faint, stroke=T.faint)
+        label(c, rx + 14, y + h - fh - g - 24, W["box"][1], color=col)
+        hlines(c, rx + 14, y + 6, rw - 28, h - fh - g - 34, gap=22, color=T.line_dk)
+    else:  # columns
+        fh = 120
+        cwid = (w - 6 * 8) / 7
+        ch = h - fh - g
+        for i in range(7):
+            _w_daybox(c, x + i * (cwid + 8), y + fh + g, cwid, ch, i, W, col, days, year, compact=True)
+        _w_focus(c, x, y, w, fh, W, col, side=True)
 
 
 # ---------------------------------------------------------------- covers
@@ -871,18 +994,32 @@ def draw_cover_art(c, W, H, style):
     c.restoreState()
 
 
+STYLES = [
+    dict(nav="right", header="underline", daily="A", weekly="grid", cover="left", side="right"),
+    dict(nav="left", header="band", daily="B", weekly="rows", cover="center", side="left"),
+    dict(nav="right", header="dot", daily="C", weekly="columns", cover="bottom", side="right"),
+]
+
+
 # ---------------------------------------------------------------- planner builder
 
 class Planner:
-    def __init__(self, path, theme, niche, year, size=(1180, 840)):
+    def __init__(self, path, theme, niche, year, size=(1180, 840), style=None):
         use_theme(theme)
         T.nolinks = False
+        T.S = style or STYLES[0]
+        self.S = T.S
         self.th, self.N, self.year = theme, niche, year
         self.c = canvas.Canvas(path, pagesize=size, pageCompression=1)
         self.c.setTitle(f"{year} {niche['title']}")
         self.c.setAuthor(theme.get("brand", "Planner"))
         self.W, self.H = size
-        self.L, self.R, self.B, self.T = 36, self.W - 56 - 26, 26, self.H - 50 - 22
+        if self.S["nav"] == "left":
+            self.L, self.R = 56 + 30, self.W - 34
+        else:
+            self.L, self.R = 36, self.W - 56 - 26
+        self.B, self.T = 26, self.H - 50 - 22
+        self._tend = self.L
         self.wk1 = dt.date(year, 1, 1) - dt.timedelta(days=dt.date(year, 1, 1).weekday())
         self.nweeks = self.week_no(dt.date(year, 12, 31))
         self.cal = calendar.Calendar(0)
@@ -915,64 +1052,92 @@ class Planner:
 
     def nav(self, active):
         c, W, H = self.c, self.W, self.H
+        left = self.S["nav"] == "left"
+        tx = 0 if left else W - 56          # tab column x
+        bx0 = 56 if left else 0             # top bar x
         c.setFillColor(T.paper)
-        c.rect(0, H - 50, W - 56, 50, stroke=0, fill=1)
+        c.rect(bx0, H - 50, W - 56, 50, stroke=0, fill=1)
         c.setStrokeColor(T.line)
         c.setLineWidth(0.8)
-        c.line(0, H - 50, W - 56, H - 50)
-        x = 30
-        for s, dest in self.nav_items:
-            w = width(s, T.BODYB, 9, 1.2) + 20
-            txt(c, x + 10, H - 30, s, size=9, font=T.BODYB, color=T.soft, space=1.2)
+        c.line(bx0, H - 50, bx0 + W - 56, H - 50)
+        x = bx0 + 26
+        for s_, dest in self.nav_items:
+            w = width(s_, T.BODYB, 9, 1.2) + 20
+            txt(c, x + 10, H - 30, s_, size=9, font=T.BODYB, color=T.soft, space=1.2)
             link(c, dest, x, H - 50, w, 50)
             x += w
-        txt(c, W - 56 - 22, H - 31, f"{self.year}", size=12, font=T.HEAD, color=T.ink, anchor="r", space=1.5)
+        txt(c, bx0 + W - 56 - 22, H - 31, f"{self.year}", size=12, font=T.HEAD, color=T.ink, anchor="r", space=1.5)
         tab_h = (H - 50) / 12
         for i in range(12):
             y = H - 50 - (i + 1) * tab_h
             col = T.MCOL[i]
             if active == i + 1:
                 c.setFillColor(col)
-                c.rect(W - 56, y, 56, tab_h, stroke=0, fill=1)
+                c.rect(tx, y, 56, tab_h, stroke=0, fill=1)
                 tcol = T.on_accent
             else:
                 c.setFillColor(T.paper)
-                c.rect(W - 56, y, 56, tab_h, stroke=0, fill=1)
+                c.rect(tx, y, 56, tab_h, stroke=0, fill=1)
                 c.setFillColor(col)
-                c.rect(W - 56, y, 5, tab_h, stroke=0, fill=1)
+                c.rect(tx + (51 if left else 0), y, 5, tab_h, stroke=0, fill=1)
                 tcol = T.soft
             c.setStrokeColor(T.line)
-            c.line(W - 56, y, W, y)
-            txt(c, W - 28, y + tab_h / 2 - 4, MON3[i].upper(), size=10, font=T.BODYB, color=tcol, anchor="c", space=1)
-            link(c, f"m{i + 1}", W - 56, y, 56, tab_h)
+            c.line(tx, y, tx + 56, y)
+            txt(c, tx + 28, y + tab_h / 2 - 4, MON3[i].upper(), size=10, font=T.BODYB, color=tcol, anchor="c", space=1)
+            link(c, f"m{i + 1}", tx, y, 56, tab_h)
         c.setFillColor(T.paper)
-        c.rect(W - 56, H - 50, 56, 50, stroke=0, fill=1)
+        c.rect(tx, H - 50, 56, 50, stroke=0, fill=1)
         c.setStrokeColor(T.line)
-        c.line(W - 56, 0, W - 56, H)
-        # house icon
-        hx, hy = W - 28, H - 27
+        c.line(56 if left else W - 56, 0, 56 if left else W - 56, H)
+        hx, hy = tx + 28, H - 27
         c.setStrokeColor(T.soft)
         c.setLineWidth(1.2)
         p = c.beginPath()
         p.moveTo(hx - 8, hy - 1); p.lineTo(hx, hy + 7); p.lineTo(hx + 8, hy - 1)
         c.drawPath(p, stroke=1, fill=0)
         c.rect(hx - 6, hy - 9, 12, 9, stroke=1, fill=0)
-        link(c, "home", W - 56, H - 50, 56, 50)
+        link(c, "home", tx, H - 50, 56, 50)
 
-    def title(self, s, sub=None, col=None):
+    def header(self, s, sub=None, col=None, size=30, maxw=None):
         c = self.c
         s = tcase(s)
-        fit_text(c, self.L, self.T - 30, s, self.cw * 0.6, 30, T.HEAD)
-        if col is not None:
+        col = col if col is not None else T.MCOL[0]
+        maxw = maxw or self.cw * 0.6
+        st = self.S["header"]
+        tx, ty = self.L, self.T - 30
+        if st == "band":
             c.setFillColor(col)
-            c.roundRect(self.L, self.T - 42, min(width(s, T.HEAD, 30), 120), 5, 2.5 if T.radius else 0,
-                        stroke=0, fill=1)
+            c.setFillAlpha(.22)
+            if T.radius:
+                c.roundRect(self.L, self.T - 48, self.cw, 54, T.radius, stroke=0, fill=1)
+            else:
+                c.rect(self.L, self.T - 48, self.cw, 54, stroke=0, fill=1)
+            c.setFillAlpha(1)
+            tx, ty = self.L + 18, self.T - 30
+            size -= 2
+        elif st == "dot":
+            c.setFillColor(col)
+            c.circle(self.L + 8, self.T - 20, 8, stroke=0, fill=1)
+            tx = self.L + 28
+            c.setStrokeColor(T.line_dk)
+            c.setLineWidth(0.8)
+            c.line(self.L, self.T - 46, self.R, self.T - 46)
+        tw = width(s, T.HEAD, size)
+        fit_text(c, tx, ty, s, maxw, size, T.HEAD)
+        if st == "underline":
+            c.setFillColor(col)
+            c.roundRect(self.L, self.T - 42, min(tw, 120), 5, 2.5 if T.radius else 0, stroke=0, fill=1)
         if sub:
-            txt(c, self.R, self.T - 26, sub, size=12, font=T.BODYI, color=T.soft, anchor="r")
-        return self.T - 58
+            txt(c, self.R - (18 if st == "band" else 0), self.T - 27, sub, size=12, font=T.BODYI, color=T.soft,
+                anchor="r")
+        self._tend = tx + min(tw, maxw) + 24
+        return self.T - 62
+
+    def title(self, s, sub=None, col=None):
+        return self.header(s, sub, col)
 
     def title_end(self, s):
-        return self.L + min(width(tcase(s), T.HEAD, 30), self.cw * 0.6) + 24
+        return self._tend
 
     # ---- pages
     def cover(self):
@@ -983,11 +1148,50 @@ class Planner:
         self.idx["cover"] = 0
         c.addOutlineEntry("Cover", "cover", 0)
         draw_cover_art(c, W, H, T.cover)
-        txt(c, 86, H * .56, str(self.year), size=150, font=T.HEAD, color=T.ink)
-        fit_text(c, 92, H * .56 - 58, tcase(N["title"]), W * .5, 42, T.HEADI if T.italic_sub else T.HEAD, T.ink)
-        label(c, 94, H * .56 - 94, N["tagline"], color=T.soft, size=10.5)
-        pill(c, 92, H * .2, 150, 40, "Start here", T.ink, color=T.bg, size=13, dest="home")
-        txt(c, 92, 58, N["quote"], size=13, font=T.BODYI, color=T.soft)
+        sub_font = T.HEADI if T.italic_sub else T.HEAD
+        lay = self.S["cover"]
+        if T.cover in ("sunrays", "waves") and lay != "center":
+            # solid panel so the title never sits on busy artwork
+            tw = min(W * .55, max(width(str(self.year), T.HEAD, 190 if lay == "bottom" else 150),
+                                  width(tcase(N["title"]), sub_font, 50 if lay == "bottom" else 42),
+                                  width(N["tagline"].upper(), T.BODYB, 10.5, 1.3), width(N["quote"], T.BODYI, 13)))
+            c.setFillColor(T.paper)
+            c.roundRect(40, 32, tw + 100, H - 64, 18 if T.radius else 0, stroke=0, fill=1)
+        if lay == "center":
+            pw, ph = 560, 400
+            px, py = (W - pw) / 2, (H - ph) / 2
+            c.setFillColor(T.paper)
+            c.setFillAlpha(.94)
+            if T.radius:
+                c.roundRect(px, py, pw, ph, 18, stroke=0, fill=1)
+            else:
+                c.rect(px, py, pw, ph, stroke=0, fill=1)
+            c.setFillAlpha(1)
+            c.setStrokeColor(T.line_dk)
+            c.setLineWidth(.8)
+            c.rect(px + 14, py + 14, pw - 28, ph - 28, stroke=1, fill=0)
+            txt(c, W / 2, py + ph - 70, N["tagline"].split(" \u00b7 ")[0].upper(), size=10, font=T.BODYB,
+                color=T.soft, anchor="c", space=2)
+            txt(c, W / 2, py + 170, str(self.year), size=120, font=T.HEAD, color=T.ink, anchor="c")
+            fit_text(c, W / 2, py + 118, tcase(N["title"]), pw - 80, 38, sub_font, T.ink, anchor="c")
+            c.setFillColor(T.accents[0])
+            c.rect(W / 2 - 30, py + 100, 60, 3, stroke=0, fill=1)
+            pill(c, W / 2 - 75, py + 40, 150, 38, "Start here", T.ink, color=T.bg, size=13, dest="home")
+        elif lay == "bottom":
+            label(c, 70, H - 80, N["tagline"], color=T.soft, size=10.5)
+            c.setStrokeColor(T.ink)
+            c.setLineWidth(1.2)
+            c.line(70, H - 96, W * .5, H - 96)
+            fit_text(c, 66, 250, tcase(N["title"]), W * .55, 50, sub_font, T.ink)
+            txt(c, 58, 70, str(self.year), size=190, font=T.HEAD, color=T.ink)
+            pill(c, 72, H - 160, 150, 38, "Start here", T.ink, color=T.bg, size=13, dest="home")
+            txt(c, 72, H - 190, N["quote"], size=12, font=T.BODYI, color=T.soft)
+        else:
+            txt(c, 86, H * .56, str(self.year), size=150, font=T.HEAD, color=T.ink)
+            fit_text(c, 92, H * .56 - 58, tcase(N["title"]), W * .5, 42, sub_font, T.ink)
+            label(c, 94, H * .56 - 94, N["tagline"], color=T.soft, size=10.5)
+            pill(c, 92, H * .2, 150, 40, "Start here", T.ink, color=T.bg, size=13, dest="home")
+            txt(c, 92, 58, N["quote"], size=13, font=T.BODYI, color=T.soft)
         self.end()
 
     def home(self):
@@ -1038,7 +1242,7 @@ class Planner:
         c = self.c
         self.page("howto", "How to use")
         y = self.title("How to use this planner", "There's no wrong way", T.MCOL[3])
-        tips = [("Tap to travel", "Month tabs on the right, sections on top. Tap any date to open that day."),
+        tips = [("Tap to travel", f"Month tabs on the {self.S['nav']}, sections on top. Tap any date to open that day."),
                 ("Start small", self.N["tip"]),
                 ("Make it yours", "Duplicate pages, add stickers, highlight. Open as a new notebook in your app."),
                 ("Skip freely", "Missed a week? Don't backfill. Turn to today and keep going."),
@@ -1129,10 +1333,12 @@ class Planner:
         g = 14
         side_w = 230
         gw = self.cw - side_w - g
-        card(c, self.L, self.B, gw, y - self.B)
+        side_left = self.S["side"] == "left"
+        cl = self.L + (side_w + g if side_left else 0)
+        card(c, cl, self.B, gw, y - self.B)
         wk_w = 30
         cw = (gw - wk_w - 16) / 7
-        gx = self.L + wk_w + 8
+        gx = cl + wk_w + 8
         for i in range(7):
             txt(c, gx + i * cw + cw / 2, y - 20, DAYS[i][:3].upper(), size=9, font=T.BODYB, color=T.soft,
                 anchor="c", space=1.2)
@@ -1142,10 +1348,10 @@ class Planner:
             ry = y - 30 - (r + 1) * rh
             wn = self.week_no(wk[0])
             c.setFillColor(T.faint)
-            c.roundRect(self.L + 6, ry + 4, wk_w - 4, rh - 8, 6 if T.radius else 0, stroke=0, fill=1)
-            txt(c, self.L + 4 + wk_w / 2, ry + rh / 2 - 3, f"W{wn}", size=8, font=T.BODYB, color=T.soft, anchor="c")
+            c.roundRect(cl + 6, ry + 4, wk_w - 4, rh - 8, 6 if T.radius else 0, stroke=0, fill=1)
+            txt(c, cl + 4 + wk_w / 2, ry + rh / 2 - 3, f"W{wn}", size=8, font=T.BODYB, color=T.soft, anchor="c")
             if 1 <= wn <= self.nweeks:
-                link(c, f"w{wn}", self.L + 6, ry + 4, wk_w - 4, rh - 8)
+                link(c, f"w{wn}", cl + 6, ry + 4, wk_w - 4, rh - 8)
             for i, dd in enumerate(wk):
                 cx = gx + i * cw
                 c.setStrokeColor(T.line); c.setLineWidth(0.6)
@@ -1156,7 +1362,7 @@ class Planner:
                 else:
                     c.setFillColor(T.bg)
                     c.rect(cx, ry, cw, rh, stroke=1, fill=1)
-        sx = self.L + gw + g
+        sx = self.L if side_left else self.L + gw + g
         blocks = self.N["month_side"]
         by = y
         avail = y - self.B - g * (len(blocks) - 1)
@@ -1191,12 +1397,10 @@ class Planner:
         m = day.month
         col = T.MCOL[m - 1]
         self.page(f"d{day.isoformat()}", month=m)
-        head = tcase(f"{DAYS[day.weekday()]}, {MONTHS[m - 1]} {day.day}")
-        fit_text(c, self.L, self.T - 30, head, self.cw * 0.55, 28, T.HEAD)
-        c.setFillColor(col)
-        c.roundRect(self.L, self.T - 42, 120, 5, 2.5 if T.radius else 0, stroke=0, fill=1)
+        head = f"{DAYS[day.weekday()]}, {MONTHS[m - 1]} {day.day}"
+        self.header(head, None, col, size=28, maxw=self.cw * 0.55)
         wn = self.week_no(day)
-        rx = self.R
+        rx = self.R - (12 if self.S["header"] == "band" else 0)
         pd, nd = day - dt.timedelta(days=1), day + dt.timedelta(days=1)
         if nd.year == self.year:
             pill(c, rx - 34, self.T - 36, 34, 24, "", T.faint, dest=f"d{nd.isoformat()}", arrow_dir=1)
@@ -1204,7 +1408,7 @@ class Planner:
             pill(c, rx - 74, self.T - 36, 34, 24, "", T.faint, dest=f"d{pd.isoformat()}", arrow_dir=-1)
         pill(c, rx - 154, self.T - 36, 72, 24, f"Week {wn}", T.faint, size=10, dest=f"w{wn}")
         pill(c, rx - 234, self.T - 36, 72, 24, MON3[m - 1], T.faint, size=10, dest=f"m{m}")
-        L_daily(c, self.L, self.B, self.cw, self.T - 58 - self.B, self.N["daily"], col)
+        L_daily(c, self.L, self.B, self.cw, self.T - 62 - self.B, self.N["daily"], col)
         self.end()
 
     def build(self):
@@ -1232,9 +1436,10 @@ class Planner:
 
 # ---------------------------------------------------------------- printables
 
-def build_printables(path, theme, niche, size):
+def build_printables(path, theme, niche, size, style=None):
     use_theme(theme)
     T.nolinks = True
+    T.S = style or STYLES[0]
     c = canvas.Canvas(path, pagesize=size, pageCompression=1)
     c.setTitle(f"{niche['title']} printables")
     W, H = size

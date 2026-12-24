@@ -225,7 +225,7 @@ niche("business", title="Small Business Planner", tagline="Sales \u00b7 clients 
               hook="Plan goals, track clients, sales and expenses, and run your business from one planner."))
 
 # 6 ------------------------------------------------------------------ Online seller
-niche("seller", title="Online Seller Planner", tagline="Listings \u00b7 orders \u00b7 inventory \u00b7 hyperlinked shop planner",
+niche("seller", title="Online Shop Planner", tagline="Listings \u00b7 orders \u00b7 inventory \u00b7 hyperlinked shop planner",
       quote="Your shop, organised.",
       tip="Update your listing tracker every time you publish. Review views and sales monthly.",
       extras=[
@@ -472,7 +472,7 @@ niche("wedding", title="Wedding Planner", tagline="Checklists \u00b7 budget \u00
               hook="Month-by-month checklist, budget, guest list, vendors and day-of timeline for your wedding."))
 
 # 12 ----------------------------------------------------------------- Faith
-niche("faith", title="Faith Planner", tagline="Prayer \u00b7 scripture \u00b7 gratitude \u00b7 hyperlinked devotional planner",
+niche("faith", title="Christian Planner", tagline="Prayer \u00b7 scripture \u00b7 gratitude \u00b7 hyperlinked devotional planner",
       quote="Be still, and plan with grace.",
       tip="Begin each day with the devotion box, even if it's one verse and one line.",
       extras=[

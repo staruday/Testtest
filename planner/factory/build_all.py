@@ -14,7 +14,7 @@ from multiprocessing import Pool
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from reportlab.lib.pagesizes import A4, LETTER, landscape  # noqa: E402
 
-from engine import FAMILIES, Planner, build_printables  # noqa: E402
+from engine import FAMILIES, STYLES, Planner, build_printables  # noqa: E402
 from mockups import make_images  # noqa: E402
 from niches import NICHES  # noqa: E402
 from themes import THEMES  # noqa: E402
@@ -37,8 +37,8 @@ THEME_TAGS = {
 def catalog():
     items = []
     for nk, n in NICHES.items():
-        for tk in n["themes"]:
-            items.append((nk, tk))
+        for si, tk in enumerate(n["themes"]):
+            items.append((nk, tk, si))
     return items
 
 
@@ -102,21 +102,22 @@ Questions? Send us a message, we're happy to help!
 
 
 def build_one(job):
-    i, nk, tk = job
+    i, nk, tk, si = job
+    style = STYLES[si]
     n, t = NICHES[nk], THEMES[tk]
     sku = f"{i:02d}_{nk}_{tk}"
     out = os.path.join(DIST, sku)
     os.makedirs(os.path.join(out, "images"), exist_ok=True)
     base = f"{n['kw']['main'].replace(' ', '_')}_{YEAR}_{t['name'].split()[0]}"
     dig = os.path.join(out, f"{base}_Digital_Planner.pdf")
-    pl = Planner(dig, t, n, YEAR)
+    pl = Planner(dig, t, n, YEAR, style=style)
     pages = pl.build()
     a4 = os.path.join(out, f"{base}_Printables_A4.pdf")
     lt = os.path.join(out, f"{base}_Printables_Letter.pdf")
-    build_printables(a4, t, n, landscape(A4))
-    build_printables(lt, t, n, landscape(LETTER))
+    build_printables(a4, t, n, landscape(A4), style)
+    build_printables(lt, t, n, landscape(LETTER), style)
     info = listing(n, t, tk, pages, sku)
-    make_images(dig, a4, pl.idx, n, t, FAMILIES, YEAR, pages, os.path.join(out, "images"))
+    make_images(dig, a4, pl.idx, n, t, FAMILIES, YEAR, pages, os.path.join(out, "images"), si)
     with open(os.path.join(out, "listing.txt"), "w") as f:
         f.write(f"TITLE ({len(info['title'])}/140):\n{info['title']}\n\n")
         f.write("TAGS (13):\n" + ", ".join(info["tags"]) + "\n\n")
@@ -135,7 +136,7 @@ def build_one(job):
 
 if __name__ == "__main__":
     only = set(sys.argv[1:])
-    jobs = [(i + 1, nk, tk) for i, (nk, tk) in enumerate(catalog()) if not only or nk in only]
+    jobs = [(i + 1, nk, tk, si) for i, (nk, tk, si) in enumerate(catalog()) if not only or nk in only]
     os.makedirs(DIST, exist_ok=True)
     with Pool(4) as pool:
         results = pool.map(build_one, jobs)

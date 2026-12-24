@@ -101,7 +101,7 @@ def save(img, path):
     img.convert("RGB").save(path, "JPEG", quality=88, optimize=True)
 
 
-def make_images(dig_path, print_path, idx, niche, theme, families, year, pages, outdir):
+def make_images(dig_path, print_path, idx, niche, theme, families, year, pages, outdir, variant=0):
     F = Fonts(families, theme)
     BEZEL[0] = (86, 88, 98) if theme["dark"] else (30, 30, 34)
     pdf = pdfium.PdfDocument(dig_path)
@@ -110,32 +110,57 @@ def make_images(dig_path, print_path, idx, niche, theme, families, year, pages, 
     main = niche["kw"]["main"]
     first_day = idx[f"d{year}-01-04"]
 
-    # 1 hero ---------------------------------------------------------
+    # 1 hero (3 compositions) -------------------------------------------
     img, d = base(theme)
-    blob(img, theme, (2350, 1050), 980, 0, 70)
-    blob(img, theme, (420, 2050), 360, 1, 80)
-    back = tablet(render(pdf, idx["home"], 1250), 1250)
-    img.alpha_composite(back.rotate(4, expand=True, resample=Image.BICUBIC), (1640, 120))
-    front = tablet(render(pdf, 0, 1500), 1500)
-    img.alpha_composite(front, (1290, 760))
-    d = ImageDraw.Draw(img)
-    d.text((150, 260), f"{year} DIGITAL PLANNER", font=F.f("bodyb", 64), fill=acc[0] if not theme["dark"] else acc[2])
-    fsz = 210
-    lines = wrap(d, main, F.f("head", fsz), 1150)
-    while len(lines) > 2 and fsz > 120:
-        fsz -= 15
-        lines = wrap(d, main, F.f("head", fsz), 1150)
-    y = 360
-    for ln in lines:
-        d.text((140, y), ln, font=F.f("head", fsz), fill=ink)
-        y += int(fsz * 1.1)
-    d.text((150, y + 20), theme["name"], font=F.f("bodyi", 80), fill=soft)
-    y += 200
-    for k, b in enumerate(["Fully hyperlinked", f"{pages} pages", "365 daily + 53 weekly", "Bonus A4 & Letter printables"]):
-        d.ellipse([150, y + 18, 186, y + 54], fill=acc[k % len(acc)])
-        d.text((220, y), b, font=F.f("body", 64), fill=ink)
-        y += 110
-    save(img, os.path.join(outdir, "01_cover.jpg"))
+    lines_fn = lambda fs: wrap(ImageDraw.Draw(img), main, F.f("head", fs), 1150)
+    bullets = ["Fully hyperlinked", f"{pages} pages", "365 daily + 53 weekly", "Bonus A4 & Letter printables"]
+    kicker_col = soft if not theme["dark"] else acc[2]
+    if variant == 1:  # mirrored: tablets left, text right
+        blob(img, theme, (700, 1100), 950, 1, 70)
+        back = tablet(render(pdf, idx["home"], 1250), 1250)
+        img.alpha_composite(back.rotate(-4, expand=True, resample=Image.BICUBIC), (40, 120))
+        img.alpha_composite(tablet(render(pdf, 0, 1450), 1450), (60, 760))
+        tx = 1760
+    elif variant == 2:  # centered title top, three tablets fanned
+        blob(img, theme, (1500, 2300), 1300, 2, 60)
+        d = ImageDraw.Draw(img)
+        d.text((1500, 120), f"{year} DIGITAL PLANNER", font=F.f("bodyb", 60), fill=kicker_col, anchor="ma")
+        d.text((1500, 210), main, font=F.f("head", 170), fill=ink, anchor="ma")
+        d.text((1500, 420), theme["name"] + "  \u00b7  " + "  \u00b7  ".join(bullets[:3]), font=F.f("body", 56),
+               fill=soft, anchor="ma")
+        l = tablet(render(pdf, idx["year"], 1100), 1100).rotate(6, expand=True, resample=Image.BICUBIC)
+        r = tablet(render(pdf, idx[f"d{year}-01-04"], 1100), 1100).rotate(-6, expand=True, resample=Image.BICUBIC)
+        img.alpha_composite(l, (60, 800))
+        img.alpha_composite(r, (1700, 800))
+        img.alpha_composite(tablet(render(pdf, 0, 1400), 1400), (730, 640))
+        save(img, os.path.join(outdir, "01_cover.jpg"))
+        tx = None
+    else:  # classic: text left, tablets right
+        blob(img, theme, (2350, 1050), 980, 0, 70)
+        blob(img, theme, (420, 2050), 360, 1, 80)
+        back = tablet(render(pdf, idx["home"], 1250), 1250)
+        img.alpha_composite(back.rotate(4, expand=True, resample=Image.BICUBIC), (1640, 120))
+        img.alpha_composite(tablet(render(pdf, 0, 1500), 1500), (1290, 760))
+        tx = 150
+    if tx is not None:
+        d = ImageDraw.Draw(img)
+        d.text((tx, 260), f"{year} DIGITAL PLANNER", font=F.f("bodyb", 64), fill=kicker_col)
+        fsz = 210
+        lines = lines_fn(fsz)
+        while fsz > 100 and (len(lines) > 2 or max(d.textlength(l, font=F.f("head", fsz)) for l in lines) > 1100):
+            fsz -= 15
+            lines = lines_fn(fsz)
+        y = 360
+        for ln in lines:
+            d.text((tx - 10, y), ln, font=F.f("head", fsz), fill=ink)
+            y += int(fsz * 1.1)
+        d.text((tx, y + 20), theme["name"], font=F.f("bodyi", 80), fill=soft)
+        y += 200
+        for k, b in enumerate(bullets):
+            d.ellipse([tx, y + 18, tx + 36, y + 54], fill=acc[k % len(acc)])
+            d.text((tx + 70, y), b, font=F.f("body", 64), fill=ink)
+            y += 110
+        save(img, os.path.join(outdir, "01_cover.jpg"))
 
     # 2 what's inside ------------------------------------------------
     img, d = base(theme)
